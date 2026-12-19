@@ -1,16 +1,30 @@
 # sleepwalker.conf - sample configuration
 # Use with: CONFIG_FILE=/path/to/sleepwaker.conf.sample ./sleepwalker.sh run
 
-CHECK_URL="https://example.internal/needs-host"
-EXPECTED_CODE="200"          # HTTP code meaning "condition is true"
-STICKY_CODE="202"            # optional: receiving this code flips sticky keep-up on/off
+# Command to run for the condition check; its exit code is used.
+# Exit code 0 = condition true (keep/spin up). Any other = false (spin down).
+
+# Example: custom script
+CHECK_CMD="/usr/local/bin/check-condition.sh"
+EXPECTED_CODE="0"            # exit code meaning "condition is true"
+
+# Example: HTTP check via curl (true when response code is 200)
+# CHECK_CMD='[ "$(curl -s -o /dev/null -w "%{http_code}" --max-time 10 https://example.internal/status)" = "200" ]'
+# EXPECTED_CODE="0"
+
+# Example: use curl's own exit code (true on HTTP 2xx/3xx with --fail)
+# CHECK_CMD='curl --fail --silent --show-error --max-time 10 https://example.internal/status -o /dev/null'
+# EXPECTED_CODE="0"
+
+# Optional: exit code that flips sticky keep-up on/off (edge-triggered).
+# Example: a check script returns 42 to request sticky toggle.
+STICKY_CODE=""
 
 SPIN_UP_CMD="wakeonlan AA:BB:CC:DD:EE:FF"
 SPIN_DOWN_CMD="ssh -o ConnectTimeout=10 root@host 'shutdown -h now'"
 HOST_UP_CHECK_CMD="ping -c1 -W2 host"   # optional: exit 0 means host is already up
 
 CHECK_INTERVAL="60"          # seconds (loop mode)
-CURL_TIMEOUT="10"            # seconds
 MODE="loop"                  # loop | once (use "once" for cron/systemd timer)
 
 # Optional state overrides (defaults are derived from a hash of CONFIG_FILE path):

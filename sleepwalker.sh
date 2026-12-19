@@ -1,5 +1,5 @@
 #!/bin/sh
-# sleepwalker - check a URL condition via curl; spin a host up/down.
+# sleepwalker - check a condition command; spin a host up/down.
 # POSIX sh.
 set -eu
 
@@ -15,9 +15,9 @@ if [ -z "${CONFIG_ID:-}" ]; then
     CONFIG_ID=$(printf '%s' "$CONFIG_FILE" | cksum | awk '{print $1}')
 fi
 
-CHECK_URL="${CHECK_URL:-}"
-EXPECTED_CODE="${EXPECTED_CODE:-200}"          # normal "true" response code
-STICKY_CODE="${STICKY_CODE:-}"                  # special code that flips sticky mode (empty = disabled)
+CHECK_CMD="${CHECK_CMD:-}"
+EXPECTED_CODE="${EXPECTED_CODE:-0}"             # normal "true" exit code
+STICKY_CODE="${STICKY_CODE:-}"                  # special exit code that flips sticky mode (empty = disabled)
 SPIN_UP_CMD="${SPIN_UP_CMD:-}"
 SPIN_DOWN_CMD="${SPIN_DOWN_CMD:-}"
 HOST_UP_CHECK_CMD="${HOST_UP_CHECK_CMD:-}"     # optional: exit 0 => host is up
@@ -25,7 +25,6 @@ CHECK_INTERVAL="${CHECK_INTERVAL:-60}"           # seconds, loop mode only
 MODE="${MODE:-loop}"                             # loop | once
 STATE_DIR="${STATE_DIR:-/tmp/sleepwalker/$CONFIG_ID}"
 STICKY_FILE="${STICKY_FILE:-$STATE_DIR/keepup}"
-CURL_TIMEOUT="${CURL_TIMEOUT:-10}"
 
 log() {
     printf '%s [sleepwalker] %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$*" >&2
@@ -126,11 +125,12 @@ spin_down() {
 }
 
 get_code() {
-    [ -n "$CHECK_URL" ] || die "CHECK_URL is not set"
-    # Curl errors/timeouts yield empty code => treated as false.
-    code=$(curl --silent --show-error --max-time "$CURL_TIMEOUT" \
-        --output /dev/null --write-out '%{http_code}' \
-        "$CHECK_URL" 2>/dev/null) || code=""
+    [ -n "$CHECK_CMD" ] || die "CHECK_CMD is not set"
+    # Run the check command and return its exit code.
+    set +e
+    sh -c "$CHECK_CMD" >/dev/null 2>&1
+    code=$?
+    set -e
     printf '%s' "$code"
 }
 
@@ -153,7 +153,7 @@ check_once() {
 
     sticky_state="off"
     if sticky_is_on; then sticky_state="on"; fi
-    log "check url=$CHECK_URL code=${code:-none} expected=$EXPECTED_CODE sticky_code=${STICKY_CODE:-none} sticky=$sticky_state"
+    log "check cmd=$(printf '%s' "$CHECK_CMD") code=${code:-none} expected=$EXPECTED_CODE sticky_code=${STICKY_CODE:-none} sticky=$sticky_state"
 
     # Flip sticky on transition into STICKY_CODE (edge-triggered, avoids flapping).
     if [ -n "$STICKY_CODE" ] && [ "$code" = "$STICKY_CODE" ] && [ "$last" != "$STICKY_CODE" ]; then
@@ -183,7 +183,7 @@ check_once() {
 }
 
 run_loop() {
-    log "starting loop (interval=${CHECK_INTERVAL}s url=$CHECK_URL expected=$EXPECTED_CODE sticky_code=${STICKY_CODE:-none})"
+    log "starting loop (interval=${CHECK_INTERVAL}s expected=$EXPECTED_CODE sticky_code=${STICKY_CODE:-none})"
     while :; do
         check_once || log "check cycle failed (continuing)"
         sleep "$CHECK_INTERVAL"
@@ -200,14 +200,13 @@ Usage:
                                       Manual sticky keep-up toggle
 
 Config (env vars or CONFIG_FILE, default /etc/sleepwalker.conf):
-  CHECK_URL          URL to probe (required)
-  EXPECTED_CODE      HTTP code meaning "true" (default: 200)
-  STICKY_CODE        HTTP code that flips sticky keep-up on/off (optional)
+  CHECK_CMD          Command to run for the condition check (required); its exit code is used
+  EXPECTED_CODE      Exit code meaning "true" (default: 0)
+  STICKY_CODE        Exit code that flips sticky keep-up on/off (optional)
   SPIN_UP_CMD        Command to spin host up (required)
   SPIN_DOWN_CMD      Command to spin host down (required)
   HOST_UP_CHECK_CMD  Optional: exit 0 if host is already up
   CHECK_INTERVAL     Seconds between checks in loop mode (default: 60)
-  CURL_TIMEOUT       Curl max-time seconds (default: 10)
   MODE               loop | once (default: loop)
   CONFIG_ID          State namespace ID (default: cksum hash of CONFIG_FILE path)
   STATE_DIR          State dir (default: /var/lib/sleepwalker/$CONFIG_ID)
